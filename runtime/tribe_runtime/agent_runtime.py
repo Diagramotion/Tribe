@@ -2989,6 +2989,10 @@ class PydanticAIProvider:
             )
             model_output_limit = (model_metadata or {}).get("maxOutputTokens")
             model_context_window = (model_metadata or {}).get("contextWindow")
+            if type(model_context_window) is not int or model_context_window <= 1:
+                model_context_window = getattr(
+                    getattr(active_agent, "model", None), "context_window", None,
+                )
             context_pruning_enabled = store.get_setting("experimental_context_pruning") == "true"
             async def observe_model_response(ctx, *, request_context, response):
                 request_usage = response.usage
