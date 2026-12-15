@@ -12,6 +12,12 @@ updates:
     directory: /runtime
     schedule:
       interval: weekly
+    groups:
+      pydantic-ai-runtime:
+        applies-to: version-updates
+        patterns:
+          - pydantic-ai-harness
+          - pydantic-ai-slim
   - package-ecosystem: cargo
     directory: /src-tauri
     schedule:

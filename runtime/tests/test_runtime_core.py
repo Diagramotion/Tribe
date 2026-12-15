@@ -9929,6 +9929,7 @@ asyncio.run(main())
 
     def test_provider_uses_reserved_budget_in_pydantic_ai_limits(self) -> None:
         from pydantic_ai import CancellationToken, UsageLimits
+        from pydantic_ai.capabilities import CompactionThreshold
         from pydantic_ai_harness.compaction import SummarizingCompaction
 
         self.store.set_project_usage_budget(self.project["id"], 5_000, "0.25")
@@ -9973,14 +9974,18 @@ asyncio.run(main())
             capability for capability in captured["capabilities"]
             if isinstance(capability, SummarizingCompaction)
         )
-        self.assertEqual(compaction.context_window, 1_000_000)
+        threshold = next(
+            capability for capability in captured["capabilities"]
+            if isinstance(capability, CompactionThreshold)
+        )
+        self.assertEqual(threshold.context_window, 1_000_000)
+        self.assertEqual(threshold.fraction, 0.75)
         self.assertEqual(compaction.keep_tokens, 200_000)
-        self.assertEqual(compaction.max_fraction, 0.75)
         self.assertTrue(compaction.keep_user_messages)
         self.assertEqual(compaction.model_settings, {"max_tokens": 4_096})
 
     def test_incremental_compaction_preserves_exact_context_across_multiple_summaries(self) -> None:
-        from pydantic_ai import RunContext, RunUsage
+        from pydantic_ai import Agent
         from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart, UserPromptPart
         from pydantic_ai.models.function import FunctionModel
         from pydantic_ai_harness.compaction import SummarizingCompaction
@@ -9998,29 +10003,29 @@ asyncio.run(main())
             return ModelResponse(parts=[TextPart(content=summary_content)])
 
         model = FunctionModel(summarize, model_name="test-compaction")
-        history = [ModelRequest(parts=[UserPromptPart(
-            content=(
-                "Initial goal: deliver the focus timer; constraints: no new dependencies; "
-                "decision: localStorage; exact paths: README.md and src/timer.py; "
-                "unfinished: pause/resume and keyboard verification. "
-                f"Progress update {index}."
-            ),
-        )]) for index in range(8)]
-        context = RunContext(deps=None, model=model, usage=RunUsage(), messages=history)
+        history = []
+        for index in range(8):
+            history.extend([
+                ModelRequest(parts=[UserPromptPart(
+                    f"Progress update {index}: deliver the focus timer without new dependencies."
+                )]),
+                ModelResponse(parts=[TextPart(
+                    "Persistence uses localStorage. Update README.md and src/timer.py. "
+                    "Pause/resume and keyboard verification are unfinished."
+                )]),
+            ])
         compaction = SummarizingCompaction(
-            max_messages=4, keep_messages=2, keep_user_messages=True,
-            incremental=True, receipts=True,
+            keep_messages=2, keep_user_messages=True, incremental=True, receipts=True,
         )
+        agent = Agent(model, capabilities=[compaction])
 
-        first = asyncio.run(compaction.compact(history, context))
-        context.messages[:] = first
-        follow_up = ModelRequest(parts=[UserPromptPart(content="Implement pause/resume before verifying keyboard controls.")])
-        context.messages.append(follow_up)
-        second = asyncio.run(compaction.compact(context.messages.copy(), context))
-        context.messages[:] = second
-        final_follow_up = ModelRequest(parts=[UserPromptPart(content="Run the tests and report unfinished work.")])
-        context.messages.append(final_follow_up)
-        third = asyncio.run(compaction.compact(context.messages.copy(), context))
+        first = asyncio.run(agent.compact_history(history)).all_messages()
+        follow_up = ModelRequest(parts=[UserPromptPart("Implement pause/resume before verifying keyboard controls.")])
+        follow_up_answer = ModelResponse(parts=[TextPart("Pause/resume implemented; keyboard checks pending.")])
+        second = asyncio.run(agent.compact_history([*first, follow_up, follow_up_answer])).all_messages()
+        final_follow_up = ModelRequest(parts=[UserPromptPart("Run the tests and report unfinished work.")])
+        final_answer = ModelResponse(parts=[TextPart("Tests run; report ready.")])
+        third = asyncio.run(agent.compact_history([*second, final_follow_up, final_answer])).all_messages()
 
         self.assertEqual(len(summary_prompts), 3)
         self.assertIn("<previous-summary>", summary_prompts[1])

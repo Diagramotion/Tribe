@@ -75,6 +75,7 @@ def build_capabilities(
     try:
         from pydantic_ai import ApprovalRequired
         from pydantic_ai.capabilities import (
+            CompactionThreshold,
             HandleDeferredToolCalls,
             Hooks,
             ImageGeneration,
@@ -376,17 +377,18 @@ def build_capabilities(
         and model_max_output_tokens > 0
         else None
     )
-    capabilities: list[object] = [SummarizingCompaction(
+    compaction = SummarizingCompaction(
         model_settings=summary_model_settings,
-        max_fraction=0.75,
-        context_window=context_window,
-        fallback_context_window=200_000,
         keep_tokens=keep_tokens,
         keep_messages=20,
         keep_user_messages=True,
         incremental=True,
         receipts=True,
-    )]
+    )
+    capabilities: list[object] = [
+        CompactionThreshold(fraction=0.75, context_window=context_window or 200_000),
+        compaction,
+    ]
     native_local_workspace = _supports_native_local_workspace()
     if native_local_workspace:
         # Pydantic AI resolves the run workspace before model execution; unlike its
